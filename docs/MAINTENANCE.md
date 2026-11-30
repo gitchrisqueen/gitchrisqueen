@@ -395,3 +395,21 @@ To turn it off again, set `posthog_key` back to an empty string, run the build, 
 ### Campaign tags on README links
 
 Links in `README.md` that point at the owner's own sites (`christopherqueenconsulting.com` and its subdomains, `chrisqueen.com`, and the graph page) carry `utm_source=github&utm_medium=profile&utm_campaign=readme`, so visits show up in the owner's analytics. Two links keep older, more specific tags (`utm_campaign=resume` and `utm_campaign=cpcc-task-automation`). Links to other sites, repositories, badges and images are never tagged. A test checks both rules.
+
+### Campaign tag scheme for every outbound link
+
+The README tags above are one case of a wider scheme used on every link the owner sends out, so a visit can be traced to the place the link was posted.
+
+- `utm_source`: where the link lives. One of `linkedin`, `github`, `email`, `onepager`, `resume`.
+- `utm_medium`: the kind of placement. One of `post`, `readme`, `touch2`, `profile`, `signature`.
+- `utm_campaign`: a short slug for the page or purpose, such as `readme` or `cpcc-task-automation`.
+
+Example: `https://example.com/work/some-case-study/?utm_source=linkedin&utm_medium=post&utm_campaign=some-case-study`
+
+### Events on the owner's site
+
+When site analytics are on, PostHog receives these events: `$pageview`, `work_evidence_click`, `demo_play`, `resume_download` and `cta_click`. The PostHog project key for the site comes from the repository secret `POSTHOG_SITE_KEY`, which is not set yet. This is separate from the graph page above, which reads its key from `data/analytics.json` and sends only a page view and `graph_interact`.
+
+### Weekly traffic snapshot
+
+`.github/workflows/metrics.yml` runs `scripts/metrics_snapshot.py` every Monday and on manual dispatch. The script writes one file per run, named `github-YYYY-MM-DD.json` (the run date), into the `metrics` folder under `data`, with views, clones, referrers and popular paths exactly as the GitHub traffic API reports them. The API keeps only 14 days, so the weekly file is the only long-term record. The workflow needs the repository secret `METRICS_PAT`, a token that can read traffic on the listed repositories. It is not set yet, and until it is the job fails at once with a clear message.
