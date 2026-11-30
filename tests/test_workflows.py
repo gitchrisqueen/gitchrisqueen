@@ -104,7 +104,7 @@ def uses_lines(name: str) -> list[str]:
 
 
 def test_expected_workflow_files_exist():
-    assert [p.stem for p in WORKFLOW_FILES] == NAMES
+    assert [p.stem for p in WORKFLOW_FILES] == sorted(NAMES + ["metrics"])
 
 
 # ------------------------------------------------------------------- pins
@@ -720,3 +720,34 @@ def test_gh_repo_view_names_the_repository_because_the_issue_jobs_have_no_checko
     calls = re.findall(r"gh repo view[^\n]*", code)
     assert calls, name
     assert all('"${GH_REPO}"' in c for c in calls), calls
+
+
+# -------------------------------------------------------------- metrics
+
+
+def test_metrics_workflow_is_one_capped_main_only_writer():
+    wf = load("metrics")
+    assert wf["permissions"] == {}
+    assert list(wf["jobs"]) == ["snapshot"]
+    job = wf["jobs"]["snapshot"]
+    assert job["permissions"] == {"contents": "write"}
+    assert job["timeout-minutes"] <= 30
+    assert MAIN_IF in str(job["if"])
+    conc = wf["concurrency"]
+    assert conc["group"] and conc["cancel-in-progress"] is True
+    trig = triggers(wf)
+    assert set(trig) == {"schedule", "workflow_dispatch"}
+
+
+def test_metrics_workflow_pins_and_secret_handling():
+    for line in uses_lines("metrics"):
+        assert re.match(r"^\s*-?\s*uses:\s+actions/[\w./-]+@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+\s*$", line), line
+    body = text("metrics")
+    assert body.count("secrets.") == 1 and "secrets.METRICS_PAT" in body
+    for job_id, block in all_run_blocks("metrics"):
+        assert "${{" not in block
+        assert "--force" not in block
+    first = steps(jobs("metrics")["snapshot"])[0]
+    assert "METRICS_PAT" in first["run"] and "exit 1" in first["run"]
+    pushes = [l.strip() for _, b in all_run_blocks("metrics") for l in b.splitlines() if re.search(r"\bgit\s+push\b", l)]
+    assert pushes and all(l.endswith("origin HEAD:refs/heads/main") or "origin HEAD:refs/heads/main;" in l for l in pushes)

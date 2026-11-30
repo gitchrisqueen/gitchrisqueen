@@ -1,0 +1,84 @@
+name: metrics
+
+# Weekly snapshot of this repository's GitHub traffic (views, clones, referrers,
+# popular paths). The traffic API keeps only 14 days, so a weekly run stores each
+# window before it ages out. One job, main only: it commits data/metrics/*.json
+# back to main when the snapshot changed, and writes nothing else.
+#
+# Needs the repository secret METRICS_PAT: a token that can read traffic on the
+# listed repositories. Without it the job fails at once with a clear message.
+
+on:
+  schedule:
+    - cron: "17 7 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: metrics-main
+  cancel-in-progress: true
+
+jobs:
+  snapshot:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      METRICS_PAT: ${{ secrets.METRICS_PAT }}
+    steps:
+      - name: Check the token is set
+        run: |
+          if [ -z "${METRICS_PAT}" ]; then
+            echo "::error::the repository secret METRICS_PAT is not set; add it under Settings, Secrets and variables, Actions"
+            exit 1
+          fi
+
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Write the snapshot
+        run: python scripts/metrics_snapshot.py
+
+      - name: Commit and push data/metrics
+        run: |
+          set -euo pipefail
+          if [ -z "$(git status --porcelain -- data/metrics)" ]; then
+            echo "data/metrics is unchanged; nothing to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -- data/metrics
+          git commit --message "chore: weekly traffic snapshot [skip ci]"
+          for attempt in 1 2 3 4 5; do
+            if git push origin HEAD:refs/heads/main; then
+              echo "Pushed on attempt ${attempt}."
+              exit 0
+            fi
+            echo "Push failed on attempt ${attempt}; fetching and rebasing."
+            git fetch origin main
+            if ! git rebase origin/main; then
+              git rebase --abort || true
+              echo "::error::rebase onto main failed"
+              exit 1
+            fi
+            changed="$(git diff --name-only origin/main HEAD)"
+            if printf '%s\n' "${changed}" | grep -qvE '^data/metrics/github-[0-9-]+\.json$'; then
+              echo "::error::after the rebase the commit touches more than data/metrics"
+              exit 1
+            fi
+            sleep $((attempt * 5))
+          done
+          echo "::error::could not push after 5 attempts"
+          exit 1
