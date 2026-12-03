@@ -1,9 +1,11 @@
 name: profile
 
-# Refreshes the two generated blocks of README.md once a day.
+# Checks the two generated blocks of README.md once a day. It never writes to main, so main can require
+# pull requests: when the merged list is behind GitHub it opens the failure issue, and a person lands the
+# generated README through a pull request.
 #
 # generate-text  read-only, first-party code only: builds the new README as an artifact.
-# publish        the only job that can write to main: guards the artifact, then commits.
+# drift          read-only: guards the artifact, then fails when the merged list on main is out of date.
 # report         opens or updates the one issue for this workflow when the run failed.
 # close          closes that issue again after a clean run.
 #
@@ -109,16 +111,13 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  publish:
+  drift:
     needs: generate-text
     if: always() && github.ref == 'refs/heads/main' && needs.generate-text.outputs.has_good_block == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
-    concurrency:
-      group: profile-main
-      cancel-in-progress: false
+      contents: read
     env:
       GENERATE_RESULT: ${{ needs.generate-text.result }}
     steps:
@@ -126,7 +125,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -139,7 +138,7 @@ jobs:
           name: profile-text
           path: ${{ runner.temp }}/profile-text
 
-      - name: Guard and copy README.md
+      - name: Guard the artifact and compare the merged list
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/profile-text
         run: |
@@ -150,47 +149,21 @@ jobs:
             echo "::error::the artifact is not exactly one regular README.md"
             exit 1
           fi
-          cp -- README.md "${RUNNER_TEMP}/README.base.md"
-          cp -- "${ARTIFACT_DIR}/README.md" README.md
           # Guard scripts and the allowlist come from main, not from the artifact.
           python scripts/guard_publish.py \
-            --base "${RUNNER_TEMP}/README.base.md" \
-            --new README.md \
-            --allowlist data/allowlist.json \
-            --git-diff
-
-      - name: Commit and push README.md
-        run: |
-          set -euo pipefail
-          if git diff --quiet -- README.md; then
-            echo "README.md is unchanged; nothing to commit."
-            exit 0
+            --base README.md \
+            --new "${ARTIFACT_DIR}/README.md" \
+            --allowlist data/allowlist.json
+          # This workflow never writes to main, so main can require pull requests. The merged list is the only
+          # block that has to be current as text; the flagship badges are drawn live by shields.io.
+          block() {
+            sed -n '/<!-- MERGED-UPSTREAM:START -->/,/<!-- MERGED-UPSTREAM:END -->/p' "$1"
+          }
+          if ! diff -u <(block README.md) <(block "${ARTIFACT_DIR}/README.md"); then
+            echo "::error::the merged list on main is behind GitHub; open a pull request with the generated README"
+            exit 1
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -- README.md
-          git commit --message "chore: refresh profile data"
-          for attempt in 1 2 3 4 5; do
-            if git push origin HEAD:refs/heads/main; then
-              echo "Pushed on attempt ${attempt}."
-              exit 0
-            fi
-            echo "Push failed on attempt ${attempt}; fetching and rebasing."
-            git fetch origin main
-            if ! git rebase origin/main; then
-              git rebase --abort || true
-              echo "::error::rebase onto main failed"
-              exit 1
-            fi
-            changed="$(git diff --name-only origin/main HEAD)"
-            if [ "${changed}" != "README.md" ]; then
-              echo "::error::after the rebase the commit touches more than README.md"
-              exit 1
-            fi
-            sleep $((attempt * 5))
-          done
-          echo "::error::could not push after 5 attempts"
-          exit 1
+          echo "The merged list on main is current."
 
       - name: Fail the run if text generation failed
         if: always()
@@ -201,7 +174,7 @@ jobs:
           fi
 
   report:
-    needs: [generate-text, publish]
+    needs: [generate-text, drift]
     if: failure() && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -213,7 +186,7 @@ jobs:
       WORKFLOW_NAME: profile
       LABEL: "profile-automation:profile"
       GENERATE_RESULT: ${{ needs.generate-text.result }}
-      PUBLISH_RESULT: ${{ needs.publish.result }}
+      DRIFT_RESULT: ${{ needs.drift.result }}
       FAILED_BLOCKS: ${{ needs.generate-text.outputs.failed_blocks }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       DOC_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/docs/MAINTENANCE.md
@@ -231,12 +204,12 @@ jobs:
             none | merged-upstream | flagships | "merged-upstream,flagships" | unknown) blocks="${FAILED_BLOCKS}" ;;
             *) blocks="unknown" ;;
           esac
-          # The publish job also fails when generation failed, so generation wins.
+          # The drift job also fails when generation failed, so generation wins.
           stage="unknown"
           if [ "${GENERATE_RESULT}" = "failure" ]; then
             stage="generate-text"
-          elif [ "${PUBLISH_RESULT}" = "failure" ]; then
-            stage="publish"
+          elif [ "${DRIFT_RESULT}" = "failure" ]; then
+            stage="drift"
           fi
           body_file="${RUNNER_TEMP}/issue-body.md"
           {
@@ -247,7 +220,10 @@ jobs:
             echo "- Run: ${RUN_URL}"
             echo "- Last update: $(date -u +%Y-%m-%dT%H:%MZ)"
             echo
-            echo "Nothing outside the generated blocks is ever changed by this workflow. Steps for this case: ${DOC_URL}"
+            if [ "${stage}" = "drift" ]; then
+              echo "The merged list on main is behind GitHub. Download the \`profile-text\` artifact from the run, copy its README.md over README.md, and open a pull request."
+            fi
+            echo "This workflow never writes to the repository. Steps for this case: ${DOC_URL}"
           } > "${body_file}"
           gh label create "${LABEL}" --color "B60205" --description "Automated profile maintenance failures" >/dev/null 2>&1 || true
           existing="$(gh issue list --label "${LABEL}" --state open --json number --jq '.[0].number // empty')"
@@ -258,8 +234,8 @@ jobs:
           fi
 
   close:
-    needs: [generate-text, publish]
-    if: needs.generate-text.result == 'success' && needs.publish.result == 'success' && github.ref == 'refs/heads/main'
+    needs: [generate-text, drift]
+    if: needs.generate-text.result == 'success' && needs.drift.result == 'success' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
