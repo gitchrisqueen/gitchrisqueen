@@ -23,7 +23,7 @@ EXPECTED_JOB_PERMISSIONS = {
     "ci": {"ci": {"contents": "read"}, "snake-dry-run": {"contents": "read"}},
     "profile": {
         "generate-text": {"contents": "read"},
-        "publish": {"contents": "write"},
+        "drift": {"contents": "read"},
         "report": {"issues": "write"},
         "close": {"issues": "write"},
     },
@@ -261,7 +261,7 @@ def test_no_curl_to_shell_and_no_force(name):
                 assert not re.search(r"(\s-f\b|--force|--mirror|--delete|\s\+\S)", line), line
 
 
-@pytest.mark.parametrize("name,ref", [("profile", "main"), ("snake", "output")])
+@pytest.mark.parametrize("name,ref", [("snake", "output")])
 def test_pushes_use_one_explicit_refspec(name, ref):
     pushes = [
         line.strip()
@@ -310,7 +310,7 @@ def test_write_jobs_are_gated_to_main_at_job_level(name):
         if "write" in perms.values():
             wrote += 1
             assert MAIN_IF in str(job.get("if")), f"{name}/{job_id} needs the main-only job-level if"
-    assert wrote == (0 if name == "ci" else 3)
+    assert wrote == {"ci": 0, "profile": 2, "snake": 3}[name]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -330,16 +330,22 @@ def test_checkout_persists_credentials_only_in_publish_jobs(name):
 
 def test_profile_job_graph():
     j = jobs("profile")
-    assert set(j) == {"generate-text", "publish", "report", "close"}
-    assert j["publish"]["needs"] == "generate-text"
-    assert "always()" in j["publish"]["if"]
-    assert "has_good_block == 'true'" in j["publish"]["if"]
-    assert j["publish"]["concurrency"] == {"group": "profile-main", "cancel-in-progress": False}
+    assert set(j) == {"generate-text", "drift", "report", "close"}
+    assert j["drift"]["needs"] == "generate-text"
+    assert "always()" in j["drift"]["if"]
+    assert "has_good_block == 'true'" in j["drift"]["if"]
     assert set(j["generate-text"]["outputs"]) == {"has_good_block", "failed_blocks"}
     upload = [s for s in steps(j["generate-text"]) if s.get("uses", "").startswith("actions/upload-artifact@")]
     assert len(upload) == 1 and upload[0]["if"] == "always()"
     assert j["report"]["if"].startswith("failure()")
     assert j["close"]["if"].startswith("needs.generate-text.result == 'success'")
+
+
+def test_profile_never_writes_to_main():
+    raw = text("profile")
+    assert not re.search(r"\bgit\s+(push|commit)\b", raw)
+    assert "contents: write" not in raw
+    assert "persist-credentials: true" not in raw
 
 
 def test_snake_job_graph():
@@ -368,21 +374,17 @@ def test_report_and_close_touch_only_their_own_label(name):
         assert "issues are disabled".lower() in block.lower()
 
 
-def test_profile_publish_guards_before_it_commits():
-    block = "\n".join(s.get("run", "") for s in steps(jobs("profile")["publish"]))
-    assert block.index("guard_publish.py") < block.index("git commit")
-    assert "--git-diff" in block and "--allowlist data/allowlist.json" in block
-    assert 'cp -- "${ARTIFACT_DIR}/README.md" README.md' in block
-    assert "cp -r" not in block and "cp -R" not in block
-    assert 'git commit --message "chore: refresh profile data"' in block
-    assert "git add -- README.md" in block
-    assert "github-actions[bot]" in block
+def test_profile_drift_guards_before_it_compares():
+    block = "\n".join(s.get("run", "") for s in steps(jobs("profile")["drift"]))
+    assert block.index("guard_publish.py") < block.index("diff -u")
+    assert "--allowlist data/allowlist.json" in block
+    assert "MERGED-UPSTREAM:START" in block
     # Nothing is executed from the artifact.
     assert "ARTIFACT_DIR}/scripts" not in block and "python ${ARTIFACT_DIR}" not in block
 
 
-def test_profile_publish_fails_the_run_when_generation_failed():
-    last = steps(jobs("profile")["publish"])[-1]
+def test_profile_drift_fails_the_run_when_generation_failed():
+    last = steps(jobs("profile")["drift"])[-1]
     assert last["if"] == "always()"
     assert "exit 1" in last["run"]
 
@@ -535,7 +537,7 @@ def test_maintenance_doc_has_the_required_content():
         "python scripts/check_contrast.py assets/colors.json",
         "profile-v1-pre",
         "overwritten",
-        "a ruleset requiring status checks or PRs on main breaks the publish job",
+        "a ruleset that requires pull requests on `main` is fine",
         "never merge on their own",
         "git revert",
     ):

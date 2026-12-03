@@ -13,23 +13,23 @@ Three workflows live in `.github/workflows/`.
 | Workflow | Runs | What it does | Writes to |
 | --- | --- | --- | --- |
 | `ci.yml` | every pull request and every push except a push to the `output` branch, no path filter | offline tests, `actionlint`, SVG lint, colour-contrast check, supply-chain and wording checks, a read-only dry run of the generator and of the snake | nothing (uploads artifacts only) |
-| `profile.yml` | daily at 06:23 UTC, on manual dispatch, and on a push to `main` that touches `scripts/**`, `data/**` or the workflow file | refreshes the two generated blocks in `README.md` | `README.md` on `main` |
+| `profile.yml` | daily at 06:23 UTC, on manual dispatch, and on a push to `main` that touches `scripts/**`, `data/**` or the workflow file | checks the two generated blocks in `README.md`; opens the failure issue when the merged list is behind GitHub | nothing (uploads an artifact and opens or updates an issue) |
 | `snake.yml` | daily at 05:37 UTC, on manual dispatch, and on a push to `main` that touches `scripts/**`, `data/**` or the workflow file | draws the contribution-calendar snake (it grows as it eats active days) and its still-image twins | four SVG files on the `output` branch |
 
-The two writer workflows share one shape:
+The two scheduled workflows share one shape. Only `snake.yml` writes (to `output`); `profile.yml` never writes to `main`, so `main` can require pull requests:
 
 1. `generate-text` (profile) or `generate-snake` (snake) has read-only access. It builds the new content, checks it, and uploads it as an artifact. The snake generator is this repo's own `scripts/make_growing_snake.py` (standard library only); it reads the contribution calendar with the read-only token and fails the run on any malformed value. No third-party action is used.
-2. `publish` is the only job that can write. It runs only on `main`, downloads the artifact, checks it again with the scripts that are on `main`, copies only the named files, and commits as `github-actions[bot]`. It executes nothing from the artifact. If generation failed, `publish` still commits any block that was good, then fails the run on purpose.
+2. In `snake.yml`, `publish` is the only job that can write. It runs only on `main`, downloads the artifact, checks it again with the scripts that are on `main`, copies only the named files, and commits as `github-actions[bot]` to `output`. In `profile.yml` the matching job is `drift`: read-only, it downloads the artifact, runs the guard, and fails when the merged list on `main` differs from the generated one. When it fails, `report` opens the issue; download the `profile-text` artifact from that run, copy its `README.md` over `README.md`, and land it through a pull request. The flagship badges are drawn live by shields.io, so a status change needs no commit.
 3. `report` runs only when the run failed. It opens one issue for its own workflow, or updates the one that is already open. The body is fixed text: workflow, stage, which generated block failed, run link.
 4. `close` runs only after a fully clean run and closes that workflow's open issue.
 
 Rules that hold everywhere:
 
-- Every workflow starts with `permissions: {}`. Each job asks for the least it needs: `contents: read` to generate, `contents: write` to publish, `issues: write` to report or close. No job holds both write scopes.
-- Writers are serialised: `profile-main` for `main`, `output-branch` for `output`, both with `cancel-in-progress: false`. Nothing force-pushes.
+- Every workflow starts with `permissions: {}`. Each job asks for the least it needs: `contents: read` to generate, `contents: write` to publish to `output` (snake only), `issues: write` to report or close. No job holds both write scopes.
+- The writer is serialised: `output-branch` for `output`, with `cancel-in-progress: false`. Nothing force-pushes and nothing pushes to `main`.
 - On any ref other than `main` the writer workflows are dry runs: they build and upload, and write nothing.
 - The README keeps two generated blocks, between `<!-- MERGED-UPSTREAM:START -->` and `<!-- MERGED-UPSTREAM:END -->`, and between `<!-- FLAGSHIPS:START -->` and `<!-- FLAGSHIPS:END -->`. The guard (`scripts/guard_publish.py`) rejects any change outside those markers, any row that does not match the exact row format, any link that is not on `github.com` (the one exception is the two fixed shields.io badge URLs that a flagship row in the exact row format may carry: a status badge, and a version badge when `release` is true), and any repository that is not in `data/allowlist.json`.
-- Hand edits inside the markers are overwritten by the next run. Change the data files (`data/allowlist.json`, `data/pr-notes.json`, `data/flagships.json`; the formats are in `docs/DATA-FILES.md`) or the text outside the markers instead.
+- A hand edit inside the markers is overwritten when you land the generated README, and the `drift` job compares the merged list on `main` against it, so land that list through a pull request. Change the data files (`data/allowlist.json`, `data/pr-notes.json`, `data/flagships.json`; the formats are in `docs/DATA-FILES.md`) or the text outside the markers instead.
 - No daily timestamp is written to `main`, so the history only moves when the data does.
 - The status badge's colour comes from shields.io and is the live answer; the word in the badge's alt text is what this script saw at its last run, so the two can differ for a few hours. If shields.io is down the Status column shows broken images and nothing alerts, because the run itself is green.
 - A green row in the status table means the named check ran and passed, nothing more. For `panthera` the check reads `Daily pipeline run`: green means the pipeline ran, not that the data is healthy. That repository has its own health-check workflow, which files an issue there when a day's data is dead; read that, not this table, for data health. Details are in `docs/DATA-FILES.md`.
@@ -61,7 +61,7 @@ Run these once before the first run, and again after any settings change. The ex
 | Labels exist | `gh label list --repo gitchrisqueen/gitchrisqueen --search profile-automation` | both labels below are listed |
 | The push credential holds the right scopes | `gh auth status` | account `gitchrisqueen`; scopes include `repo` and `workflow` (a fine-grained token needs Contents, Workflows, Issues and Actions write) |
 | That credential can push | `gh api repos/gitchrisqueen/gitchrisqueen --jq .permissions.push` | `true` |
-| No ruleset blocks the publish job | `gh api repos/gitchrisqueen/gitchrisqueen/rulesets --jq '.[] \| [.name, .enforcement] \| @tsv'` and `gh api repos/gitchrisqueen/gitchrisqueen/branches/main/protection` | no ruleset or protection that requires status checks or pull requests on `main` (a 404 from the second command means no classic protection) |
+| No ruleset blocks the snake publish job (it pushes to `output`, not `main`) | `gh api repos/gitchrisqueen/gitchrisqueen/rulesets --jq '.[] \| [.name, .enforcement] \| @tsv'` and `gh api repos/gitchrisqueen/gitchrisqueen/branches/main/protection` | no ruleset or protection that covers the `output` branch. Requiring pull requests on `main` is fine (a 404 from the second command means no classic protection) |
 | The rollback tag exists | `git ls-remote --tags origin profile-v1-pre` | one line whose SHA starts with `0eb9533` |
 
 Create the labels (the report job also tries to create its own label, but do it once by hand so the check above passes):
@@ -77,7 +77,7 @@ Notes on the credential:
 - `git push --dry-run origin HEAD:refs/heads/scope-check` from a branch that changes a workflow file shows that the remote is reachable, but it does not test the `workflow` scope. The real proof is the first push of the branch that adds the workflow files: without the scope, GitHub refuses it with a message that names the workflow files.
 - The weekly check under Monitoring uses a separate read-only token (set through `GH_TOKEN` for that block only), never this one.
 
-Warning: a ruleset requiring status checks or PRs on main breaks the publish job. The publish job pushes straight to `main`. A ruleset that only blocks force-pushes and branch deletion is fine and recommended. Separately, in the repository's Actions settings it is sensible to restrict actions to the selected list, require full-SHA pinning, and require approval for outside collaborators. Update the selected list whenever a Dependabot bump changes a pin (see Dependabot below).
+Note: `profile.yml` never writes to `main` and `snake.yml` writes only to `output`, so a ruleset that requires pull requests on `main` is fine. Do not add a ruleset to `output`: the snake publish job pushes straight to it. A ruleset that blocks force-pushes and branch deletion is fine and recommended. Separately, in the repository's Actions settings it is sensible to restrict actions to the selected list, require full-SHA pinning, and require approval for outside collaborators. Update the selected list whenever a Dependabot bump changes a pin (see Dependabot below).
 
 ## Colour pairs and ratios
 
@@ -164,7 +164,7 @@ gh run view "${id}" --repo gitchrisqueen/gitchrisqueen --json jobs --jq '.jobs[]
 gh issue list --repo gitchrisqueen/gitchrisqueen --label "profile-automation:profile" --state open --json number,title
 ```
 
-   Expect: the run ends `failure`; `generate-text` is `failure`, `publish` is `failure` (its last step fails on purpose, after committing any good block), `report` is `success`, `close` is `skipped`; exactly one open issue. The other block was still written: if it had new data, a `chore: refresh profile data` commit is on `main`, and no row from the bad entry is.
+   Expect: the run ends `failure`; `generate-text` is `failure`, `drift` is `failure` (its last step fails on purpose), `report` is `success`, `close` is `skipped`; exactly one open issue. Nothing was written to `main`.
 
    Run the same block again. Expect the same single issue, with a new "Last update" line and no second issue.
 
@@ -267,7 +267,7 @@ List recent runs with `gh run list --repo gitchrisqueen/gitchrisqueen --workflow
 | What you see | What it means | Issue raised? | What to do |
 | --- | --- | --- | --- |
 | Run `failure`, `generate-text` or `generate-snake` red | the API, a block, or a check failed; nothing was published for the failed part | yes, one per workflow, updated on repeat (it notifies you only if you watch Issues) | open the run link in the issue; fix, then run the workflow by hand |
-| Run `failure`, `publish` red | the guard refused the artifact, or the push failed five times | yes | read the guard message (rule names and line numbers only); a diff outside the markers is an incident, see below |
+| Run `failure`, `drift` red | the guard refused the artifact, or the merged list on `main` is behind GitHub | yes | read the guard message (rule names and line numbers only); a diff outside the markers is an incident, see below; for plain drift, land the generated README through a pull request |
 | `startup_failure` | the workflow file is invalid, or Actions settings block a pinned action (for example after a bump that the selected-actions list does not yet name) | no: no job started, so the report job cannot run; only the weekly manual check or a look at the Actions tab finds it | `gh run view <run-id> --repo gitchrisqueen/gitchrisqueen` and read the annotation; compare `selected-actions` with the pins |
 | `cancelled` | someone cancelled the run, or a newer `ci` run replaced it (the writer workflows never cancel each other) | no | confirm it was intended; run the workflow again if not |
 | A run that timed out (a job passed its `timeout-minutes`; the run may show `timed_out` or `cancelled`, so read the annotation) | a job hung | not reliably | run again; if it repeats, investigate the step that hung |
