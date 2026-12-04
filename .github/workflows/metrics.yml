@@ -2,14 +2,19 @@ name: metrics
 
 # Weekly snapshot of this repository's GitHub traffic (views, clones, referrers,
 # popular paths). The traffic API keeps only 14 days, so a weekly run stores each
-# window before it ages out. One job, main only: it commits the new
-# data/metrics/github-YYYY-MM-DD.json to the separate branch metrics-data when
-# the snapshot changed, and writes nothing else. It never pushes to main: main
-# is protected by a ruleset that requires a pull request. metrics-data holds
-# data only and is not covered by that ruleset.
+# window before it ages out. Two jobs, main only, so no step holds both the
+# traffic token and a write token:
+#   snapshot  holds METRICS_PAT and read-only repository access. It writes
+#             data/metrics/github-YYYY-MM-DD.json and uploads that one file.
+#   store     holds write access and no METRICS_PAT. It downloads the file,
+#             checks its name, and commits it to the separate branch
+#             metrics-data when it changed.
+# Nothing is pushed to main: main is protected by a ruleset that requires a pull
+# request. metrics-data holds data only and is not covered by that ruleset.
 #
 # Needs the repository secret METRICS_PAT: a token that can read traffic on the
-# listed repositories. Without it the job fails at once with a clear message.
+# listed repositories. Without it the snapshot job fails at once with a clear
+# message.
 
 on:
   schedule:
@@ -20,7 +25,8 @@ permissions: {}
 
 concurrency:
   group: metrics-main
-  cancel-in-progress: true
+  # This workflow writes data. A cancelled run would lose a week of traffic.
+  cancel-in-progress: false
 
 jobs:
   snapshot:
@@ -28,11 +34,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      contents: write
-    env:
-      METRICS_PAT: ${{ secrets.METRICS_PAT }}
+      contents: read
     steps:
       - name: Check the token is set
+        env:
+          METRICS_PAT: ${{ secrets.METRICS_PAT }}
         run: |
           if [ -z "${METRICS_PAT}" ]; then
             echo "::error::the repository secret METRICS_PAT is not set; add it under Settings, Secrets and variables, Actions"
@@ -43,7 +49,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
-          persist-credentials: true
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -51,46 +57,120 @@ jobs:
           python-version: "3.11"
 
       - name: Write the snapshot
+        env:
+          METRICS_PAT: ${{ secrets.METRICS_PAT }}
         run: python scripts/metrics_snapshot.py
+
+      - name: Stage exactly one snapshot file
+        run: |
+          set -euo pipefail
+          file_re='^data/metrics/github-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$'
+          mapfile -t snaps < <(find data/metrics -type f | sort)
+          if [ "${#snaps[@]}" -ne 1 ] || ! printf '%s\n' "${snaps[0]}" | grep -qE "${file_re}"; then
+            echo "::error::expected exactly one data/metrics/github-YYYY-MM-DD.json from the snapshot step"
+            exit 1
+          fi
+          mkdir -p stage/data/metrics
+          cp -- "${snaps[0]}" stage/data/metrics/
+
+      - name: Upload the snapshot
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: metrics-snapshot
+          path: stage/
+          retention-days: 1
+          if-no-files-found: error
+
+  store:
+    needs: snapshot
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: true
+
+      - name: Download the snapshot
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: metrics-snapshot
+          path: incoming
 
       - name: Store the snapshot on the metrics-data branch
         run: |
           set -euo pipefail
           branch="metrics-data"
           file_re='^data/metrics/github-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$'
-          allowed_re='^(README\.md|data/metrics/github-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json)$'
 
-          shopt -s nullglob
-          snaps=(data/metrics/github-*.json)
-          if [ "${#snaps[@]}" -ne 1 ] || ! printf '%s\n' "${snaps[0]}" | grep -qE "${file_re}"; then
-            echo "::error::expected exactly one data/metrics/github-YYYY-MM-DD.json from the snapshot step"
+          # Validate the downloaded artifact: one regular file, the expected name.
+          if [ -n "$(find incoming ! -type f ! -type d)" ]; then
+            echo "::error::the snapshot artifact holds something other than regular files"
             exit 1
           fi
-          snap="${snaps[0]}"
+          mapfile -t found < <(find incoming -type f | sort)
+          if [ "${#found[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one file in the snapshot artifact, found ${#found[@]}"
+            exit 1
+          fi
+          snap="${found[0]#incoming/}"
+          if ! printf '%s\n' "${snap}" | grep -qE "${file_re}"; then
+            echo "::error::the snapshot artifact file name is not data/metrics/github-YYYY-MM-DD.json"
+            exit 1
+          fi
+
+          # Reads "git diff --name-status" lines. Only README.md or today's
+          # snapshot may be added or changed; anything else, and any deletion, fails.
+          check_scope() {
+            local status path
+            while IFS=$'\t' read -r status path; do
+              [ -n "${status}" ] || continue
+              case "${status}" in
+                A | M) ;;
+                D)
+                  echo "::error::the commit would delete ${path}"
+                  return 1
+                  ;;
+                *)
+                  echo "::error::the commit has an unexpected change (${status}) to ${path}"
+                  return 1
+                  ;;
+              esac
+              if [ "${path}" != "README.md" ] && [ "${path}" != "${snap}" ]; then
+                echo "::error::the commit would touch ${path}, not only README.md and ${snap}"
+                return 1
+              fi
+            done
+          }
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          # A separate worktree for the data branch, outside the main checkout.
-          work="${RUNNER_TEMP}/metrics-data"
+          # Work in this checkout. This is a throwaway runner, so switching
+          # branches here is safe.
+          orphan=0
           rc=0
           git ls-remote --exit-code --heads origin "${branch}" >/dev/null || rc=$?
           if [ "${rc}" -eq 0 ]; then
             git fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
-            git worktree add -B "${branch}" "${work}" "origin/${branch}"
+            git checkout --quiet -B "${branch}" "origin/${branch}"
           elif [ "${rc}" -eq 2 ]; then
             echo "origin has no ${branch} branch yet; creating it as an orphan branch."
-            git worktree add --detach "${work}" HEAD
-            git -C "${work}" checkout --orphan "${branch}"
-            git -C "${work}" rm -rf --quiet .
+            git checkout --quiet --orphan "${branch}"
+            git rm -rf --quiet .
+            orphan=1
           else
             echo "::error::could not look up ${branch} on origin"
             exit 1
           fi
 
-          mkdir -p "${work}/data/metrics"
-          cp -- "${snap}" "${work}/data/metrics/"
-          if [ ! -e "${work}/README.md" ]; then
+          mkdir -p data/metrics
+          cp -- "incoming/${snap}" "${snap}"
+          if [ ! -e README.md ]; then
             printf '%s\n' \
               "# metrics-data" \
               "" \
@@ -98,43 +178,55 @@ jobs:
               "Written by .github/workflows/metrics.yml on main. This branch holds data only," \
               "kept apart because main is protected. Read one with:" \
               "git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json" \
-              > "${work}/README.md"
+              > README.md
           fi
 
-          git -C "${work}" add -- README.md data/metrics
-          if git -C "${work}" diff --cached --quiet; then
+          git add -A -- README.md data/metrics
+          if git diff --cached --quiet; then
             echo "The snapshot is already stored on ${branch}; nothing to commit."
             exit 0
           fi
-          staged="$(git -C "${work}" diff --cached --name-only)"
-          if printf '%s\n' "${staged}" | grep -qvE "${allowed_re}"; then
-            echo "::error::the commit would touch more than the snapshot file"
+          if ! git diff --cached --name-status --no-renames | check_scope; then
             exit 1
           fi
-          git -C "${work}" commit --message "chore: weekly traffic snapshot [skip ci]"
+          git commit --quiet --message "chore: weekly traffic snapshot [skip ci]"
 
           for attempt in 1 2 3 4 5; do
-            if git -C "${work}" push origin HEAD:refs/heads/metrics-data; then
+            sha="$(git rev-parse HEAD)"
+            rc=0
+            err="$(git push origin "${sha}:refs/heads/metrics-data" 2>&1)" || rc=$?
+            if [ "${rc}" -eq 0 ]; then
               echo "Pushed on attempt ${attempt}."
               exit 0
             fi
-            echo "Push failed on attempt ${attempt}; fetching and rebasing."
-            git -C "${work}" fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
-            if ! git -C "${work}" rebase "origin/${branch}"; then
-              git -C "${work}" rebase --abort || true
-              echo "::error::rebase onto ${branch} failed"
+            # Retry only when another run moved the branch (the messages git gives for a
+            # lost race). A rule block, a permission error or an auth failure will
+            # not fix itself.
+            if ! printf '%s\n' "${err}" | grep -qE 'fetch first|non-fast-forward|\[rejected\]|cannot lock ref'; then
+              first="$(printf '%s\n' "${err}" | sed -n 1p)"
+              echo "::error::push to metrics-data failed (not a race): ${first}; see docs/MAINTENANCE.md"
               exit 1
             fi
-            changed="$(git -C "${work}" diff --name-only "origin/${branch}" HEAD)"
+            echo "Push lost a race on attempt ${attempt}; fetching and rebasing."
+            git fetch origin "+refs/heads/${branch}:refs/remotes/origin/${branch}"
+            if ! git rebase "origin/${branch}"; then
+              git rebase --abort || true
+              if [ "${orphan}" -eq 1 ]; then
+                echo "::error::re-run the workflow; metrics-data was created concurrently"
+              else
+                echo "::error::rebase onto ${branch} failed; see docs/MAINTENANCE.md"
+              fi
+              exit 1
+            fi
+            changed="$(git diff --name-status --no-renames "origin/${branch}" HEAD)"
             if [ -z "${changed}" ]; then
               echo "The snapshot is already on ${branch}; nothing left to push."
               exit 0
             fi
-            if printf '%s\n' "${changed}" | grep -qvE "${allowed_re}"; then
-              echo "::error::after the rebase the commit touches more than the snapshot file"
+            if ! printf '%s\n' "${changed}" | check_scope; then
               exit 1
             fi
-            sleep $((attempt * 5))
+            sleep "$((attempt * ${RETRY_SLEEP_UNIT:-5}))"
           done
           echo "::error::could not push after 5 attempts"
           exit 1

@@ -727,30 +727,71 @@ def test_gh_repo_view_names_the_repository_because_the_issue_jobs_have_no_checko
 # -------------------------------------------------------------- metrics
 
 
-def test_metrics_workflow_is_one_capped_main_only_writer():
+def test_metrics_workflow_is_two_capped_main_only_jobs():
     wf = load("metrics")
     assert wf["permissions"] == {}
-    assert list(wf["jobs"]) == ["snapshot"]
-    job = wf["jobs"]["snapshot"]
-    assert job["permissions"] == {"contents": "write"}
-    assert job["timeout-minutes"] <= 30
-    assert MAIN_IF in str(job["if"])
+    assert list(wf["jobs"]) == ["snapshot", "store"]
+    snapshot, store = wf["jobs"]["snapshot"], wf["jobs"]["store"]
+    assert snapshot["permissions"] == {"contents": "read"}
+    assert store["permissions"] == {"contents": "write"}
+    assert store["needs"] == "snapshot"
+    for job in (snapshot, store):
+        assert isinstance(job["timeout-minutes"], int) and 1 <= job["timeout-minutes"] <= 30
+        assert str(job["if"]).strip() == MAIN_IF
+    assert "env" not in snapshot and "env" not in store, "no job-level env: a secret must not reach every step"
     conc = wf["concurrency"]
-    assert conc["group"] and conc["cancel-in-progress"] is True
+    assert conc["group"] == "metrics-main"
+    # A data writer: cancelling a run would lose a week of traffic.
+    assert conc["cancel-in-progress"] is False
     trig = triggers(wf)
     assert set(trig) == {"schedule", "workflow_dispatch"}
+    assert "pull_request" not in trig and "pull_request_target" not in trig
 
 
-def test_metrics_workflow_pins_and_secret_handling():
-    for line in uses_lines("metrics"):
-        assert re.match(r"^\s*-?\s*uses:\s+actions/[\w./-]+@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+\s*$", line), line
+def test_metrics_secret_only_in_two_snapshot_steps_and_never_in_store():
+    wf = load("metrics")
+    expr = "${{ secrets.METRICS_PAT }}"
     body = text("metrics")
-    assert body.count("secrets.") == 1 and "secrets.METRICS_PAT" in body
+    code = "\n".join(l for l in body.splitlines() if not l.lstrip().startswith("#"))
+    assert code.count("secrets.") == 2, "the only secret expressions are the two named steps"
+    assert code.count("secrets.METRICS_PAT") == 2
+    holders = []
+    for job_id, job in wf["jobs"].items():
+        assert "secrets." not in str({k: v for k, v in job.items() if k != "steps"})
+        for step in steps(job):
+            if "secrets." in str(step):
+                holders.append((job_id, step["name"]))
+                assert step.get("env") == {"METRICS_PAT": expr}, step["name"]
+                assert "secrets." not in str({k: v for k, v in step.items() if k != "env"})
+    assert holders == [
+        ("snapshot", "Check the token is set"),
+        ("snapshot", "Write the snapshot"),
+    ]
+    store_text = str(wf["jobs"]["store"])
+    assert "METRICS_PAT" not in store_text and "secrets" not in store_text
+    # No snapshot-job step gets a write token: its checkout keeps no credentials.
+    checkout = next(s for s in steps(wf["jobs"]["snapshot"]) if s.get("uses", "").startswith("actions/checkout@"))
+    assert checkout["with"]["persist-credentials"] is False
+
+
+def test_metrics_uses_are_full_shas_with_a_version_comment():
+    lines = uses_lines("metrics")
+    assert len(lines) == 5, lines  # checkout x2, setup-python, upload-artifact, download-artifact
+    for line in lines:
+        assert re.match(r"^\s*-?\s*uses:\s+actions/[\w./-]+@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+\s*$", line), line
+    wf = load("metrics")
+    used = {s["uses"].split("@")[0] for j in wf["jobs"].values() for s in steps(j) if "uses" in s}
+    assert {"actions/upload-artifact", "actions/download-artifact"} <= used
+    store_uses = [s["uses"].split("@")[0] for s in steps(wf["jobs"]["store"]) if "uses" in s]
+    assert "actions/download-artifact" in store_uses and "actions/upload-artifact" not in store_uses
+    snap_uses = [s["uses"].split("@")[0] for s in steps(wf["jobs"]["snapshot"]) if "uses" in s]
+    assert "actions/upload-artifact" in snap_uses and "actions/download-artifact" not in snap_uses
+
+
+def test_metrics_shell_has_no_expressions_force_or_main_pushes():
     for job_id, block in all_run_blocks("metrics"):
         assert "${{" not in block
         assert "--force" not in block
-    first = steps(jobs("metrics")["snapshot"])[0]
-    assert "METRICS_PAT" in first["run"] and "exit 1" in first["run"]
     pushes = [
         l.strip()
         for _, b in all_run_blocks("metrics")
@@ -758,5 +799,23 @@ def test_metrics_workflow_pins_and_secret_handling():
         if re.search(r"\bgit\b.*\bpush\b", l)
     ]
     # Snapshots go to the unprotected data branch, never to main.
-    assert pushes and all("origin HEAD:refs/heads/metrics-data" in l for l in pushes)
-    assert not any("refs/heads/main" in l for l in pushes)
+    assert pushes
+    for line in pushes:
+        assert 'refs/heads/metrics-data"' in line, line
+        assert "refs/heads/main" not in line
+    assert not re.search(r"(\s-f\b|--mirror|--delete|\s\+\S)", "\n".join(pushes))
+    # Only the store job pushes.
+    for job_id, block in all_run_blocks("metrics"):
+        if job_id == "snapshot":
+            assert not re.search(r"\bgit\b.*\bpush\b", block)
+
+
+def test_metrics_store_checks_artifact_name_and_check_token_step_is_first():
+    wf = load("metrics")
+    first = steps(wf["jobs"]["snapshot"])[0]
+    assert first["name"] == "Check the token is set"
+    assert "METRICS_PAT" in first["run"] and "exit 1" in first["run"]
+    store_run = next(s["run"] for s in steps(wf["jobs"]["store"]) if "run" in s)
+    assert r"^data/metrics/github-[0-9]{4}-[0-9]{2}-[0-9]{2}\.json$" in store_run
+    up = next(s for s in steps(wf["jobs"]["snapshot"]) if s.get("uses", "").startswith("actions/upload-artifact@"))
+    assert up["with"]["retention-days"] == 1 and up["with"]["if-no-files-found"] == "error"
