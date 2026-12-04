@@ -4,7 +4,7 @@ This page is for the owner of this profile repository. It explains how the autom
 
 ## Where to run these commands
 
-Run them from a clone of `main`, or from anywhere if you keep the `--repo gitchrisqueen/gitchrisqueen` flag that every `gh` command here carries. A `git` command that needs a clone is written for the clone's own folder; from another folder use `git -C <clone>` instead. Run `gh auth setup-git` once before any `git push`, so that `git` uses the same credential as `gh`. The seed step in the first-run checklist works in a scratch clone of its own and ends with `cd ..` to get back out of it.
+Run them from a clone of `main`, or from anywhere if you keep the `--repo gitchrisqueen/gitchrisqueen` flag that every `gh` command here carries. A `git` command that needs a clone is written for the clone's own folder; from another folder use `git -C <clone>` instead. Run `gh auth setup-git` once before any `git push`, so that `git` uses the same credential as `gh`. The `git` commands assume a clone whose `origin` remote is `gitchrisqueen/gitchrisqueen` (check with `git remote get-url origin`). The seed step in the first-run checklist works in a scratch clone of its own and ends with `cd ..` to get back out of it.
 
 ## How it works
 
@@ -28,7 +28,7 @@ Rules that hold everywhere:
 
 - Every workflow starts with `permissions: {}`. Each job asks for the least it needs: `contents: read` to generate, `contents: write` to publish to `output` (`snake.yml`) or to `metrics-data` (the `store` job of `metrics.yml`), `issues: write` to report or close. The `snapshot` job of `metrics.yml` is read-only (`contents: read`). No job holds both write scopes.
 - The writers are serialised: `snake.yml` uses the group `output-branch` for `output`, and `metrics.yml` uses the group `metrics-main`; both set `cancel-in-progress: false`. Nothing force-pushes and nothing pushes to `main`.
-- On any ref other than `main` the writer workflows are dry runs: they build and upload, and write nothing.
+- On any ref other than `main`, `profile.yml` and `snake.yml` are dry runs: they build and upload, and write nothing. `metrics.yml` skips both of its jobs (`snapshot` and `store`) on any ref other than `main`.
 - The README keeps two generated blocks, between `<!-- MERGED-UPSTREAM:START -->` and `<!-- MERGED-UPSTREAM:END -->`, and between `<!-- FLAGSHIPS:START -->` and `<!-- FLAGSHIPS:END -->`. The guard (`scripts/guard_publish.py`) rejects any change outside those markers, any row that does not match the exact row format, any link that is not on `github.com` (the one exception is the two fixed shields.io badge URLs that a flagship row in the exact row format may carry: a status badge, and a version badge when `release` is true), and any repository that is not in `data/allowlist.json`.
 - A hand edit inside the markers is overwritten when you land the generated README, and the `drift` job compares the merged list on `main` against it, so land that list through a pull request. Change the data files (`data/allowlist.json`, `data/pr-notes.json`, `data/flagships.json`; the formats are in `docs/DATA-FILES.md`) or the text outside the markers instead.
 - No daily timestamp is written to `main`, so the history only moves when the data does.
@@ -56,7 +56,7 @@ Run these once before the first run, and again after any settings change. The ex
 | Prerequisite | Check | Expect |
 | --- | --- | --- |
 | Actions are enabled | `gh api repos/gitchrisqueen/gitchrisqueen/actions/permissions --jq '{enabled, allowed_actions}'` | `enabled` is `true` |
-| Allowed actions include what the workflows use | `gh api repos/gitchrisqueen/gitchrisqueen/actions/permissions/selected-actions` (only meaningful when `allowed_actions` is `selected`) | a pattern for `actions/*` only; every action is pinned by full commit SHA |
+| Allowed actions include what the workflows use | `gh api repos/gitchrisqueen/gitchrisqueen/actions/permissions/selected-actions` (only meaningful when `allowed_actions` is `selected`) | `github_owned_allowed` is `true`, which covers every `actions/*` action the workflows use, and `patterns_allowed` is `[]` because no third-party action is used. The same call without the `selected-actions` ending also shows `sha_pinning_required`, which is `true`; every `uses:` line is pinned by full commit SHA |
 | Issues are enabled | `gh repo view gitchrisqueen/gitchrisqueen --json hasIssuesEnabled --jq .hasIssuesEnabled` | `true` (if `false`, the report and close jobs do nothing, so failures raise no issue) |
 | You are watching Issues for this repository | `gh api repos/gitchrisqueen/gitchrisqueen/subscription --jq '{subscribed, ignored}'` | `subscribed` is `true` and `ignored` is `false`. A 404 means you are not watching. The command cannot show which events you get, so open the Watch menu on the repository page and choose All activity, or Custom with Issues ticked. A failure issue notifies only people who watch Issues; if nobody does, a failed run is silent |
 | Labels exist | `gh label list --repo gitchrisqueen/gitchrisqueen --search profile-automation` | both labels below are listed |
@@ -76,9 +76,10 @@ Notes on the credential:
 
 - It is the owner's own credential on the machine that pushes the branch, the tag and `output`. There is no fork, so no first-time-contributor approval step applies. If a fork were ever used, the owner approves the first run.
 - `git push --dry-run origin HEAD:refs/heads/scope-check` from a branch that changes a workflow file shows that the remote is reachable, but it does not test the `workflow` scope. The real proof is the first push of the branch that adds the workflow files: without the scope, GitHub refuses it with a message that names the workflow files.
+- The `gh` commands in this page need these permissions on the credential that runs them: `gh secret list --repo gitchrisqueen/gitchrisqueen` needs repository admin (or secrets read); `gh workflow run --repo gitchrisqueen/gitchrisqueen`, `gh workflow enable --repo gitchrisqueen/gitchrisqueen`, `gh workflow disable --repo gitchrisqueen/gitchrisqueen` and `gh run rerun --repo gitchrisqueen/gitchrisqueen` need Actions write.
 - The weekly check under Monitoring uses a separate read-only token (set through `GH_TOKEN` for that block only), never this one.
 
-Note: `profile.yml` never writes to `main`, `snake.yml` writes only to `output`, and `metrics.yml` writes only to `metrics-data`, so a ruleset that requires pull requests on `main` is fine. Do not add a ruleset to `output` or `metrics-data` that requires pull requests or status checks: the snake publish job and the metrics store job push straight to those branches, and a rule on all branches (not only the default branch) would make the weekly metrics push fail, and `metrics.yml` opens no issue when a run fails. A ruleset that blocks force-pushes and branch deletion is fine and recommended. Separately, in the repository's Actions settings it is sensible to restrict actions to the selected list, require full-SHA pinning, and require approval for outside collaborators. Update the selected list whenever a Dependabot bump changes a pin (see Dependabot below).
+Note: `profile.yml` never writes to `main`, `snake.yml` writes only to `output`, and `metrics.yml` writes only to `metrics-data`, so a ruleset that requires pull requests on `main` is fine. Do not add a ruleset to `output` or `metrics-data` that requires pull requests or status checks: the snake publish job and the metrics store job push straight to those branches, and a rule on all branches (not only the default branch) would make the weekly metrics push fail, and `metrics.yml` opens no issue when a run fails. A ruleset that blocks force-pushes and branch deletion is fine and recommended. Separately, in the repository's Actions settings it is sensible to restrict actions to the selected list, require full-SHA pinning, and require approval for outside collaborators. Update the selected list only when a change adds an action from outside GitHub (see Dependabot below); a bump of an `actions/*` pin needs no change to it.
 
 ## Colour pairs and ratios
 
@@ -139,7 +140,7 @@ done
 
 Every drill below dispatches a run, and dispatching returns before the run exists. So each one waits, finds the run it started, watches it to the end, and only then checks results. Read results only after the watch has returned. Before reading any result, confirm that the run you watched is the one you started: its `event` must be `workflow_dispatch`, and its `createdAt` must not be earlier than the time you noted before dispatching (allow a few seconds of difference between your clock and GitHub's). The merge itself also starts runs on `main`, so the newest run is not always yours; the `--event workflow_dispatch` filter in each command leaves those out. If the event or the time is wrong, the dispatch did not register yet: wait 15 seconds and run the lookup again.
 
-5. Both writer workflows also fire once on the merge push. Start one run of each by hand as well, so the result does not depend on that trigger:
+5. `profile.yml` and `snake.yml` also fire once on the merge push, if the merge changed `scripts/**`, `data/**` or their own workflow file. `metrics.yml` does not: it has only a schedule and manual dispatch, and its first run is the one in "Verify after merge" under "Weekly traffic snapshot". Start one run each of `profile.yml` and `snake.yml` by hand as well, so the result does not depend on that trigger:
 
 ```
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -225,7 +226,7 @@ Roll back in the order given under Rollback, in the same sitting. Do not leave a
 
 ## Monitoring and the 60-day rule
 
-Nothing in this repository watches the workflows. There is no scheduled monitor and no alert for a workflow that stops running. The only automatic signal is the failure issue, which is opened when a run starts and then fails, and which reaches you only if you watch Issues for this repository (see the prerequisites). A workflow that never starts raises nothing: that covers `startup_failure`, a disabled workflow and a schedule that has stopped. So the weekly check below is a manual task owned by the repository owner. Put a recurring reminder of your own choosing in whatever calendar you already read, and do the check from it.
+Nothing in this repository watches the workflows. There is no scheduled monitor and no alert for a workflow that stops running. The only automatic signal is the failure issue of `profile.yml` and `snake.yml`, which is opened when a run starts and then fails, and which reaches you only if you watch Issues for this repository (see the prerequisites). `metrics.yml` has no report job, so it raises no issue and is covered only by the "Health and recovery" check under "Weekly traffic snapshot". A workflow that never starts raises nothing: that covers `startup_failure`, a disabled workflow and a schedule that has stopped. So the weekly check below is a manual task owned by the repository owner. Put a recurring reminder of your own choosing in whatever calendar you already read, and do the check from it.
 
 GitHub disables scheduled workflows in a public repository after 60 days without repository activity. The state then shows as `disabled_inactivity`. Whether a push by the workflow's own token counts as activity is not verified, so the weekly check looks for it. A problem can go unnoticed for up to 7 days by design.
 
@@ -269,13 +270,14 @@ List recent runs with `gh run list --repo gitchrisqueen/gitchrisqueen --workflow
 | --- | --- | --- | --- |
 | Run `failure`, `generate-text` or `generate-snake` red | the API, a block, or a check failed; nothing was published for the failed part | yes, one per workflow, updated on repeat (it notifies you only if you watch Issues) | open the run link in the issue; fix, then run the workflow by hand |
 | Run `failure`, `drift` red | the guard refused the artifact, or the merged list on `main` is behind GitHub | yes | read the guard message (rule names and line numbers only); a diff outside the markers is an incident, see below; for plain drift, land the generated README through a pull request |
-| `startup_failure` | the workflow file is invalid, or Actions settings block a pinned action (for example after a bump that the selected-actions list does not yet name) | no: no job started, so the report job cannot run; only the weekly manual check or a look at the Actions tab finds it | `gh run view <run-id> --repo gitchrisqueen/gitchrisqueen` and read the annotation; compare `selected-actions` with the pins |
+| `startup_failure` | the workflow file is invalid, or Actions settings block a pinned action (for example a newly added third-party action that the selected-actions list does not yet name) | no: no job started, so the report job cannot run; only the weekly manual check or a look at the Actions tab finds it | `gh run view <run-id> --repo gitchrisqueen/gitchrisqueen` and read the annotation; compare `selected-actions` with the actions the workflows use |
 | `cancelled` | someone cancelled the run, or a newer `ci` run replaced it (the writer workflows never cancel each other) | no | confirm it was intended; run the workflow again if not |
 | A run that timed out (a job passed its `timeout-minutes`; the run may show `timed_out` or `cancelled`, so read the annotation) | a job hung | not reliably | run again; if it repeats, investigate the step that hung |
 | Workflow state not `active` | disabled by inactivity or by hand | no: nothing runs, so nothing reports; only the weekly manual check finds it | re-enable with the commands above |
 | Newest `output` commit older than 3 days while the last snake run is green | either a quiet stretch (the publish job commits only when a file changed) or the publish job is not reaching the push | no | read the latest `publish` job log; "nothing to commit" is normal on a quiet stretch |
 | Issues disabled in the repository settings | report and close do nothing | no | enable Issues, see the prerequisites |
 | Not watching Issues | the issue is opened but nobody is told | yes, but silent | set the Watch level, see the prerequisites |
+| `metrics` run with `snapshot` green and `store` red | the snapshot exists only in a one-day artifact and was not stored; `metrics.yml` opens no issue | no | see "Health and recovery" under "Weekly traffic snapshot": re-run the failed job within 24 hours |
 | Dependabot pull request | a pin has a newer version | n/a | see Dependabot below |
 
 ## Rollback, in this order
@@ -328,16 +330,16 @@ An incident is any of: a change on `main` outside the generated blocks, text in 
 5. Find the cause, fix it with a test, and re-enable.
 6. Write what happened in the open issue before closing it.
 
-Secrets: the repository has none, and the workflows use only the short-lived token GitHub issues to each run. There is nothing to rotate. If the owner's own login credential is ever suspected of exposure, revoke it in GitHub settings and sign in again with `gh auth login`. Owner: the repository owner. Target: the same day.
+Secrets: the repository has one secret, `METRICS_PAT`, which only two steps of the `snapshot` job in `metrics.yml` read. Every other job uses only the short-lived token GitHub issues to each run. To rotate `METRICS_PAT`, follow "The token `METRICS_PAT`" under "Weekly traffic snapshot"; if it is suspected of exposure, revoke the token in GitHub settings first, then replace the secret. If the owner's own login credential is ever suspected of exposure, revoke it in GitHub settings and sign in again with `gh auth login`. Owner: the repository owner. Target: the same day.
 
 ## Dependabot
 
-`.github/dependabot.yml` opens weekly pull requests for the action pins and for `requirements-ci.txt`. Dependabot pull requests never merge on their own: there is no auto-merge, and `.github/CODEOWNERS` requests the owner's review. Before merging a bump, read the upstream change between the old and new commit, most of all for the snake generator, which is the only third-party action. After merging a bump that changes a pin, update the selected-actions list in the repository's Actions settings, then run `gh api repos/gitchrisqueen/gitchrisqueen/actions/permissions/selected-actions` to confirm it names the new SHA. Otherwise the next run ends in `startup_failure`.
+`.github/dependabot.yml` opens weekly pull requests for the action pins and for `requirements-ci.txt`. Dependabot pull requests never merge on their own: there is no auto-merge, and `.github/CODEOWNERS` requests the owner's review. Before merging a bump, read the upstream change between the old and new commit. Every action the workflows use is under `actions/*`, which the selected-actions setting allows through `github_owned_allowed` (read live on 2026-12-04: `true`, with `patterns_allowed` `[]`), so a bump of an `actions/*` pin needs no change to that list. `sha_pinning_required` is `true`, so a bump must stay pinned by full commit SHA. If a change ever adds an action from outside GitHub, add a pattern for it in the repository's Actions settings first, then run `gh api repos/gitchrisqueen/gitchrisqueen/actions/permissions/selected-actions` to confirm it is listed. Otherwise the next run ends in `startup_failure`.
 
 ## Changing what the workflows do
 
 - Edit `.github/workflows/*.yml` through a pull request. `ci` runs `actionlint` and the structural tests in `tests/test_workflows.py`, which fail if a rule above is loosened: unpinned action, a new trigger, an expression inside a shell step, a missing timeout, a write job without the `main` gate.
-- A change to `scripts/**`, `data/**` or a writer workflow file that lands on `main` triggers the matching workflow once.
+- A change to `scripts/**`, `data/**` or its own workflow file that lands on `main` triggers `profile.yml` and `snake.yml` once each. `metrics.yml` has only a schedule and manual dispatch, so a merge does not start it.
 - The generator can only link to repositories listed in `data/allowlist.json`. A new merge into an unlisted repository is ignored until a person adds it there.
 
 ## Remove a row from the merged block
@@ -417,12 +419,12 @@ When site analytics are on, PostHog receives these events: `$pageview`, `work_ev
 
 #### Where the snapshots live
 
-They are stored on the branch `metrics-data`, not on `main`. The ruleset on `main` requires a pull request and required status checks, so the workflow cannot push there (the earlier version that tried failed with GH013 for both reasons), and a weekly pull request for a data file would only add noise. `metrics-data` is not covered by that ruleset. It is an orphan branch that holds only the `metrics` folder under `data` and a short `README.md`, so `main` never has that folder.
+They will be stored on the branch `metrics-data`, not on `main`. The branch does not exist until the first `metrics` run on `main` creates it (see "Verify after merge"). Until then the web URL and the raw URL below return 404, and `git fetch origin metrics-data` fails. The ruleset on `main` requires a pull request and required status checks, so the workflow cannot push there (the earlier version that tried failed with GH013 for both reasons), and a weekly pull request for a data file would only add noise. `metrics-data` is not covered by that ruleset. It is created as an orphan branch that holds only the `metrics` folder under `data` and a short `README.md`, so `main` never has that folder.
 
-- Web: https://github.com/gitchrisqueen/gitchrisqueen/tree/metrics-data/data/metrics
-- Raw file: `https://raw.githubusercontent.com/gitchrisqueen/gitchrisqueen/metrics-data/data/metrics/github-YYYY-MM-DD.json` (works once the branch exists).
-- Read one file: `git fetch origin metrics-data`, then `git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`.
-- List them: `git fetch origin metrics-data`, then `git ls-tree --name-only origin/metrics-data:data/metrics`.
+- Web (404 until the branch exists): https://github.com/gitchrisqueen/gitchrisqueen/tree/metrics-data/data/metrics
+- Raw file (404 until the branch exists): `https://raw.githubusercontent.com/gitchrisqueen/gitchrisqueen/metrics-data/data/metrics/github-YYYY-MM-DD.json`
+- Read one file: `git fetch origin metrics-data && git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`
+- List them: `git fetch origin metrics-data && git ls-tree --name-only origin/metrics-data:data/metrics`
 
 #### How the two jobs work
 
@@ -434,19 +436,19 @@ They are stored on the branch `metrics-data`, not on `main`. The ruleset on `mai
 
 #### The token `METRICS_PAT`
 
-The repository secret `METRICS_PAT` was set by the owner on 2026-12-04. It is a fine-grained personal access token with read-only Administration permission on this one repository, which is what the traffic API needs. The manual run on 2026-12-04 proved that the snapshot step passes with it: https://github.com/gitchrisqueen/gitchrisqueen/actions/runs/47401812046. Without the secret the `snapshot` job fails at its first step with a message that names it.
+The repository secret `METRICS_PAT` was created on 2026-12-04 (`gh secret list --repo gitchrisqueen/gitchrisqueen` shows its creation time). The owner set it up as a fine-grained personal access token and chose its permission and expiry; neither can be read from the repository. Per GitHub's REST documentation, the traffic endpoints need Administration read permission on the repository, so the token must carry at least that, limited to this one repository. What the manual run on 2026-12-04 of the earlier single-job workflow shows (https://github.com/gitchrisqueen/gitchrisqueen/actions/runs/47401812046): the snapshot call succeeded with the token, then the push to `main` was rejected by the ruleset on `main` (GH013), so that run is red. It is not proof that the current design works; a green run after the merge (see "Verify after merge") is. Without the secret the `snapshot` job fails at its first step with a message that names it.
 
-The token has a one-year expiry (so it lapses around December 2027; put the date in your own reminder). GitHub never shows a token value again, so the owner regenerates it (or creates a new one with the same permission on the same repository) under GitHub Settings, Developer settings, Personal access tokens, Fine-grained tokens, then stores the new value as the repository secret `METRICS_PAT`: Settings, Secrets and variables, Actions, Repository secrets on this repository, or `gh secret set METRICS_PAT --repo gitchrisqueen/gitchrisqueen` (it prompts for the value, so the value is not in the command or the shell history). A lapsed token would show as a red `snapshot` job with an API error.
+The owner set a one-year expiry; this repository does not record it, so read the real date in GitHub's token settings. GitHub never shows a token value again, so the owner regenerates it (or creates a new one with the same permission on the same repository) under GitHub Settings, Developer settings, Personal access tokens, Fine-grained tokens, then stores the new value as the repository secret `METRICS_PAT`: Settings, Secrets and variables, Actions, Repository secrets on this repository, or `gh secret set METRICS_PAT --repo gitchrisqueen/gitchrisqueen` (it prompts for the value, so the value is not in the command or the shell history). A lapsed token would show as a red `snapshot` job with an API error.
 
 #### Verify after merge
 
 The new `store` job has run only against a local stand-in for origin until it runs on GitHub. After the pull request is merged:
 
-1. The secret is present: `gh secret list --repo gitchrisqueen/gitchrisqueen` lists `METRICS_PAT`.
-2. Note main's SHA first: `git ls-remote origin refs/heads/main`. Then run the workflow: `gh workflow run metrics.yml --ref main --repo gitchrisqueen/gitchrisqueen`. Wait for it to finish, then `gh run list --workflow metrics.yml --limit 1 --repo gitchrisqueen/gitchrisqueen` must show success. The `store` job log must say it created the orphan branch ("creating it as an orphan branch") or "Pushed on attempt N" (read it with `gh run view <run-id> --log --repo gitchrisqueen/gitchrisqueen`).
-3. `git ls-remote --heads origin metrics-data` returns a SHA, and `git fetch origin metrics-data && git ls-tree -r --name-only origin/metrics-data` lists `README.md` and one dated file, `github-<UTC date>.json`, in the `metrics` folder under `data`.
+1. The secret is present: `gh secret list --repo gitchrisqueen/gitchrisqueen` lists `METRICS_PAT` (needs repository admin or secrets read).
+2. Note main's SHA first: `git ls-remote origin refs/heads/main`. Then run the workflow: `gh workflow run metrics.yml --ref main --repo gitchrisqueen/gitchrisqueen`. Dispatch is asynchronous, so wait a few seconds, then find the run: `gh run list --repo gitchrisqueen/gitchrisqueen --workflow metrics.yml --event workflow_dispatch --limit 1 --json databaseId,status,conclusion,headSha` (`headSha` must be main's SHA). Wait for it with `gh run watch <run-id> --exit-status --repo gitchrisqueen/gitchrisqueen`, which exits 0 only when the run succeeds. The `store` job log must say it created the orphan branch ("creating it as an orphan branch") or "Pushed on attempt N" (read it with `gh run view <run-id> --log --repo gitchrisqueen/gitchrisqueen`).
+3. `git ls-remote --heads origin refs/heads/metrics-data` returns a SHA, and `git fetch origin metrics-data && git ls-tree -r --name-only origin/metrics-data` lists `README.md` and one dated file, `github-<UTC date>.json`, in the `metrics` folder under `data`.
 4. Main's SHA is unchanged: `git ls-remote origin refs/heads/main` prints the same SHA as before step 2.
-5. After the first scheduled run (the next Monday at 07:17 UTC), a second dated file exists in `git ls-tree --name-only origin/metrics-data:data/metrics`.
+5. After the first scheduled run (the next Monday at 07:17 UTC), a second dated file exists in `git fetch origin metrics-data && git ls-tree --name-only origin/metrics-data:data/metrics`.
 
 The test dispatch in step 2 leaves one extra dated file for a day that is not a Monday. That is expected and harmless. If you dispatch again on the same day, the file for that day is replaced and git history keeps the earlier one.
 
@@ -455,11 +457,20 @@ The test dispatch in step 2 leaves one extra dated file for a day that is not a 
 The owner of the repository owns this workflow. Nothing watches it: `metrics.yml` opens no issue when a run fails, and a workflow that never starts raises nothing. GitHub's documented rule is that scheduled workflows in a public repository are disabled after 60 days with no repository activity. It is not confirmed whether the workflow's own pushes to `metrics-data` count as activity, so check instead of assuming.
 
 - Check the state: `gh workflow list --all --repo gitchrisqueen/gitchrisqueen` must not show `metrics` as `disabled_inactivity` (the workflows line in the monitoring block above prints the same state).
-- Check freshness: `git fetch origin metrics-data`, then `git ls-tree --name-only origin/metrics-data:data/metrics | tail -1` names the newest file. Its date must be less than 8 days before `date -u +%Y-%m-%d`.
+- Check recent runs: `gh run list --repo gitchrisqueen/gitchrisqueen --workflow metrics.yml --limit 5 --json databaseId,event,status,conclusion,createdAt`. A red run is not announced anywhere.
+- Check freshness: `git fetch origin metrics-data && git ls-tree --name-only origin/metrics-data:data/metrics | tail -1` names the newest file. Its date must be less than 8 days before `date -u +%Y-%m-%d`.
 - If it is disabled: `gh workflow enable metrics.yml --repo gitchrisqueen/gitchrisqueen`, then `gh workflow run metrics.yml --ref main --repo gitchrisqueen/gitchrisqueen`.
+- If `snapshot` is green and `store` is red: the snapshot file exists only in the artifact `metrics-snapshot`, which is kept 1 day (`retention-days: 1`), and `metrics.yml` opens no issue, so nothing tells you. Within 24 hours of the run, re-run only the failed job: `gh run rerun <run-id> --failed --repo gitchrisqueen/gitchrisqueen`. After that the artifact is gone: start a fresh run with `gh workflow run metrics.yml --ref main --repo gitchrisqueen/gitchrisqueen`. That works only while the missing days are still inside the traffic API's 14-day window; older gaps cannot be backfilled.
 - If weeks are missing: the traffic API keeps only 14 days, so a gap older than 14 days cannot be backfilled. Run the workflow as soon as the problem is fixed.
 - If the branch `metrics-data` was deleted by accident: restore it from any clone or mirror that still has `origin/metrics-data`, with `git push origin <sha>:refs/heads/metrics-data` where `<sha>` is that tip. If nobody restores it, the next run recreates the branch with one file, and the older files are lost.
-- A ruleset on `metrics-data` that blocks deletion and non-fast-forward pushes, and requires no pull request and no status checks, would protect it. That is a repository-settings change for the owner and is not part of this pull request.
+
+#### Optional owner follow-ups
+
+These are repository settings changes for the owner. They are not part of this pull request, and none of them is needed for the workflow to run.
+
+- A ruleset on `metrics-data` that blocks deletion and non-fast-forward pushes only (no pull request and no status checks required) would protect the data branch.
+- An environment limited to the `main` branch, holding `METRICS_PAT`, would keep the token from any other ref. The `snapshot` job would then need a matching `environment:` line, which is a separate workflow change.
+- A dated reminder to renew the token, set by the owner for about 2027-12-04 (one year after the secret was created on 2026-12-04). That date is the owner's reminder, not a fact recorded in the repository; the token's real expiry is in GitHub's token settings.
 
 #### Rollback of the snapshot design
 
