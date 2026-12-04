@@ -4,7 +4,7 @@ The generator reads three JSON files in `data/`. Nothing else decides what the t
 
 Every text value that reaches the README is also checked by `scripts/guard_publish.py` before anything is committed, with the same character rules as the generator. A test (`test_row_grammar_is_identical_in_generator_and_guard`) keeps the two rule sets identical.
 
-The weekly traffic snapshots (the `github-YYYY-MM-DD.json` files in the `metrics` folder under `data`) are not one of these files and are not on `main`. They live on the branch `metrics-data`; see "Weekly traffic snapshot" in `docs/MAINTENANCE.md`. Read one with `git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`.
+The weekly traffic snapshots (the `github-YYYY-MM-DD.json` files in the `metrics` folder under `data`) are not one of these files and are not on `main`. They live on the branch `metrics-data`; see "Weekly traffic snapshot" in `docs/MAINTENANCE.md`. Read one with `git fetch origin metrics-data`, then `git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`. On the web they are at https://github.com/gitchrisqueen/gitchrisqueen/tree/metrics-data/data/metrics, and each file has a raw URL of the form `https://raw.githubusercontent.com/gitchrisqueen/gitchrisqueen/metrics-data/data/metrics/github-YYYY-MM-DD.json` (it works once the branch exists).
 
 ## `data/allowlist.json`
 

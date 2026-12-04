@@ -8,15 +8,16 @@ Run them from a clone of `main`, or from anywhere if you keep the `--repo gitchr
 
 ## How it works
 
-Three workflows live in `.github/workflows/`.
+Four workflows live in `.github/workflows/`.
 
 | Workflow | Runs | What it does | Writes to |
 | --- | --- | --- | --- |
 | `ci.yml` | every pull request and every push except a push to the `output` branch, no path filter | offline tests, `actionlint`, SVG lint, colour-contrast check, supply-chain and wording checks, a read-only dry run of the generator and of the snake | nothing (uploads artifacts only) |
 | `profile.yml` | daily at 06:23 UTC, on manual dispatch, and on a push to `main` that touches `scripts/**`, `data/**` or the workflow file | checks the two generated blocks in `README.md`; opens the failure issue when the merged list is behind GitHub | nothing (uploads an artifact and opens or updates an issue) |
 | `snake.yml` | daily at 05:37 UTC, on manual dispatch, and on a push to `main` that touches `scripts/**`, `data/**` or the workflow file | draws the contribution-calendar snake (it grows as it eats active days) and its still-image twins | four SVG files on the `output` branch |
+| `metrics.yml` | weekly on Monday at 07:17 UTC (cron `17 7 * * 1`) and on manual dispatch | saves a snapshot of this repository's GitHub traffic (see "Weekly traffic snapshot" below) | one dated JSON file per run on the `metrics-data` branch |
 
-The two scheduled workflows share one shape. Only `snake.yml` writes (to `output`); `profile.yml` never writes to `main`, so `main` can require pull requests:
+The two scheduled profile workflows share one shape. `snake.yml` writes to `output`, and the `store` job of `metrics.yml` writes to `metrics-data`; `profile.yml` never writes to `main`, and nothing pushes to `main`, so `main` can require pull requests:
 
 1. `generate-text` (profile) or `generate-snake` (snake) has read-only access. It builds the new content, checks it, and uploads it as an artifact. The snake generator is this repo's own `scripts/make_growing_snake.py` (standard library only); it reads the contribution calendar with the read-only token and fails the run on any malformed value. No third-party action is used.
 2. In `snake.yml`, `publish` is the only job that can write. It runs only on `main`, downloads the artifact, checks it again with the scripts that are on `main`, copies only the named files, and commits as `github-actions[bot]` to `output`. In `profile.yml` the matching job is `drift`: read-only, it downloads the artifact, runs the guard, and fails when the merged list on `main` differs from the generated one. When it fails, `report` opens the issue; download the `profile-text` artifact from that run, copy its `README.md` over `README.md`, and land it through a pull request. The flagship badges are drawn live by shields.io, so a status change needs no commit.
@@ -25,8 +26,8 @@ The two scheduled workflows share one shape. Only `snake.yml` writes (to `output
 
 Rules that hold everywhere:
 
-- Every workflow starts with `permissions: {}`. Each job asks for the least it needs: `contents: read` to generate, `contents: write` to publish to `output` (snake only), `issues: write` to report or close. No job holds both write scopes.
-- The writer is serialised: `output-branch` for `output`, with `cancel-in-progress: false`. Nothing force-pushes and nothing pushes to `main`.
+- Every workflow starts with `permissions: {}`. Each job asks for the least it needs: `contents: read` to generate, `contents: write` to publish to `output` (`snake.yml`) or to `metrics-data` (the `store` job of `metrics.yml`), `issues: write` to report or close. The `snapshot` job of `metrics.yml` is read-only (`contents: read`). No job holds both write scopes.
+- The writers are serialised: `snake.yml` uses the group `output-branch` for `output`, and `metrics.yml` uses the group `metrics-main`; both set `cancel-in-progress: false`. Nothing force-pushes and nothing pushes to `main`.
 - On any ref other than `main` the writer workflows are dry runs: they build and upload, and write nothing.
 - The README keeps two generated blocks, between `<!-- MERGED-UPSTREAM:START -->` and `<!-- MERGED-UPSTREAM:END -->`, and between `<!-- FLAGSHIPS:START -->` and `<!-- FLAGSHIPS:END -->`. The guard (`scripts/guard_publish.py`) rejects any change outside those markers, any row that does not match the exact row format, any link that is not on `github.com` (the one exception is the two fixed shields.io badge URLs that a flagship row in the exact row format may carry: a status badge, and a version badge when `release` is true), and any repository that is not in `data/allowlist.json`.
 - A hand edit inside the markers is overwritten when you land the generated README, and the `drift` job compares the merged list on `main` against it, so land that list through a pull request. Change the data files (`data/allowlist.json`, `data/pr-notes.json`, `data/flagships.json`; the formats are in `docs/DATA-FILES.md`) or the text outside the markers instead.
@@ -61,7 +62,7 @@ Run these once before the first run, and again after any settings change. The ex
 | Labels exist | `gh label list --repo gitchrisqueen/gitchrisqueen --search profile-automation` | both labels below are listed |
 | The push credential holds the right scopes | `gh auth status` | account `gitchrisqueen`; scopes include `repo` and `workflow` (a fine-grained token needs Contents, Workflows, Issues and Actions write) |
 | That credential can push | `gh api repos/gitchrisqueen/gitchrisqueen --jq .permissions.push` | `true` |
-| No ruleset blocks the snake publish job (it pushes to `output`, not `main`) | `gh api repos/gitchrisqueen/gitchrisqueen/rulesets --jq '.[] \| [.name, .enforcement] \| @tsv'` and `gh api repos/gitchrisqueen/gitchrisqueen/branches/main/protection` | no ruleset or protection that covers the `output` branch. Requiring pull requests on `main` is fine (a 404 from the second command means no classic protection) |
+| No ruleset blocks the snake publish job (it pushes to `output`) or the metrics store job (it pushes to `metrics-data`); neither pushes to `main` | `gh api repos/gitchrisqueen/gitchrisqueen/rulesets --jq '.[] \| [.name, .enforcement] \| @tsv'` and `gh api repos/gitchrisqueen/gitchrisqueen/branches/main/protection` | no ruleset or protection that covers the `output` or `metrics-data` branch (a ruleset that targets all branches would). Requiring pull requests on `main` is fine (a 404 from the second command means no classic protection) |
 | The rollback tag exists | `git ls-remote --tags origin profile-v1-pre` | one line whose SHA starts with `0eb9533` |
 
 Create the labels (the report job also tries to create its own label, but do it once by hand so the check above passes):
@@ -77,7 +78,7 @@ Notes on the credential:
 - `git push --dry-run origin HEAD:refs/heads/scope-check` from a branch that changes a workflow file shows that the remote is reachable, but it does not test the `workflow` scope. The real proof is the first push of the branch that adds the workflow files: without the scope, GitHub refuses it with a message that names the workflow files.
 - The weekly check under Monitoring uses a separate read-only token (set through `GH_TOKEN` for that block only), never this one.
 
-Note: `profile.yml` never writes to `main` and `snake.yml` writes only to `output`, so a ruleset that requires pull requests on `main` is fine. Do not add a ruleset to `output`: the snake publish job pushes straight to it. A ruleset that blocks force-pushes and branch deletion is fine and recommended. Separately, in the repository's Actions settings it is sensible to restrict actions to the selected list, require full-SHA pinning, and require approval for outside collaborators. Update the selected list whenever a Dependabot bump changes a pin (see Dependabot below).
+Note: `profile.yml` never writes to `main`, `snake.yml` writes only to `output`, and `metrics.yml` writes only to `metrics-data`, so a ruleset that requires pull requests on `main` is fine. Do not add a ruleset to `output` or `metrics-data` that requires pull requests or status checks: the snake publish job and the metrics store job push straight to those branches, and a rule on all branches (not only the default branch) would make the weekly metrics push fail, and `metrics.yml` opens no issue when a run fails. A ruleset that blocks force-pushes and branch deletion is fine and recommended. Separately, in the repository's Actions settings it is sensible to restrict actions to the selected list, require full-SHA pinning, and require approval for outside collaborators. Update the selected list whenever a Dependabot bump changes a pin (see Dependabot below).
 
 ## Colour pairs and ratios
 
@@ -412,12 +413,58 @@ When site analytics are on, PostHog receives these events: `$pageview`, `work_ev
 
 ### Weekly traffic snapshot
 
-`.github/workflows/metrics.yml` runs `scripts/metrics_snapshot.py` every Monday and on manual dispatch. The script writes one file per run, named `github-YYYY-MM-DD.json` (the run date), into the `metrics` folder under `data`, with views, clones, referrers and popular paths exactly as the GitHub traffic API reports them. The API keeps only 14 days, so the weekly file is the only long-term record. The workflow needs the repository secret `METRICS_PAT`, a token that can read traffic on the listed repositories. Without it the job fails at once with a clear message.
+`.github/workflows/metrics.yml` runs `scripts/metrics_snapshot.py` every Monday at 07:17 UTC and on manual dispatch. The script writes one file per run, named `github-YYYY-MM-DD.json` (the run date in UTC), into the `metrics` folder under `data`, with views, clones, referrers and popular paths exactly as the GitHub traffic API reports them. The API keeps only 14 days, so the weekly file is the only long-term record. Both jobs run only on `main`; a dispatch on any other ref skips them.
 
-**Where the snapshots live.** They are stored on the branch `metrics-data`, not on `main`. The ruleset on `main` requires a pull request, so the workflow cannot push there, and a weekly pull request for a data file would only add noise. `metrics-data` is not covered by that ruleset. It is an orphan branch that holds only the `metrics` folder under `data` and a short `README.md`, so `main` never has that folder.
+#### Where the snapshots live
 
+They are stored on the branch `metrics-data`, not on `main`. The ruleset on `main` requires a pull request and required status checks, so the workflow cannot push there (the earlier version that tried failed with GH013 for both reasons), and a weekly pull request for a data file would only add noise. `metrics-data` is not covered by that ruleset. It is an orphan branch that holds only the `metrics` folder under `data` and a short `README.md`, so `main` never has that folder.
+
+- Web: https://github.com/gitchrisqueen/gitchrisqueen/tree/metrics-data/data/metrics
+- Raw file: `https://raw.githubusercontent.com/gitchrisqueen/gitchrisqueen/metrics-data/data/metrics/github-YYYY-MM-DD.json` (works once the branch exists).
 - Read one file: `git fetch origin metrics-data`, then `git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`.
-- List them: `git ls-tree --name-only origin/metrics-data:data/metrics`.
-- What the job does: it writes the new file in the runner, adds it to `metrics-data` in a separate worktree, commits as `github-actions[bot]`, and pushes with up to five attempts, rebasing between them. It never pushes to `main` and never forces a push. Before each push it checks that the commit touches only the branch `README.md` or one dated snapshot file. If the file is already stored with the same content, it pushes nothing.
-- If the branch does not exist yet, the first run creates it. To start over, delete the branch `metrics-data` on GitHub; the next run recreates it with only that week's file, so delete it only after copying the old files elsewhere.
-- Rollback of this design: revert the pull request that introduced it, and delete the branch `metrics-data`.
+- List them: `git fetch origin metrics-data`, then `git ls-tree --name-only origin/metrics-data:data/metrics`.
+
+#### How the two jobs work
+
+- `snapshot` has `contents: read`. It is the only job that holds `METRICS_PAT`, and only in two steps (the check that the secret is set, and the step that runs the script). It checks that the script left exactly one `github-YYYY-MM-DD.json` file in the `metrics` folder under `data`, and uploads that one file as the artifact `metrics-snapshot` (kept 1 day).
+- `store` has `contents: write` and no `METRICS_PAT`. It checks out `main`, downloads the artifact, checks that it holds exactly one regular file with the expected name, and commits it to `metrics-data` in that checkout (a throwaway runner). It pushes `<sha>:refs/heads/metrics-data`, with up to five attempts, rebasing between them. It retries only when git reports a lost race (another run moved the branch); a rule block, a permission error or an auth failure stops it at once. Before each push it checks that the commit adds or changes only the branch `README.md` or that one dated file, and never deletes. It never pushes to `main` and never forces a push. If the same file with the same content is already stored, it pushes nothing.
+- The workflow uses the concurrency group `metrics-main` with `cancel-in-progress: false`, so a newer run waits instead of cancelling a run that is writing.
+- If the branch does not exist yet, the first run creates it. A same-day re-run replaces that day's file with the new content as a new commit; git history keeps the earlier version.
+- The error text of a failed push or rebase says "see docs/MAINTENANCE.md"; this section, "Weekly traffic snapshot", is the one it means, in particular "Health and recovery" and "Rollback of the snapshot design" below.
+
+#### The token `METRICS_PAT`
+
+The repository secret `METRICS_PAT` was set by the owner on 2026-12-04. It is a fine-grained personal access token with read-only Administration permission on this one repository, which is what the traffic API needs. The manual run on 2026-12-04 proved that the snapshot step passes with it: https://github.com/gitchrisqueen/gitchrisqueen/actions/runs/47401812046. Without the secret the `snapshot` job fails at its first step with a message that names it.
+
+The token has a one-year expiry (so it lapses around December 2027; put the date in your own reminder). GitHub never shows a token value again, so the owner regenerates it (or creates a new one with the same permission on the same repository) under GitHub Settings, Developer settings, Personal access tokens, Fine-grained tokens, then stores the new value as the repository secret `METRICS_PAT`: Settings, Secrets and variables, Actions, Repository secrets on this repository, or `gh secret set METRICS_PAT --repo gitchrisqueen/gitchrisqueen` (it prompts for the value, so the value is not in the command or the shell history). A lapsed token would show as a red `snapshot` job with an API error.
+
+#### Verify after merge
+
+The new `store` job has run only against a local stand-in for origin until it runs on GitHub. After the pull request is merged:
+
+1. The secret is present: `gh secret list --repo gitchrisqueen/gitchrisqueen` lists `METRICS_PAT`.
+2. Note main's SHA first: `git ls-remote origin refs/heads/main`. Then run the workflow: `gh workflow run metrics.yml --ref main --repo gitchrisqueen/gitchrisqueen`. Wait for it to finish, then `gh run list --workflow metrics.yml --limit 1 --repo gitchrisqueen/gitchrisqueen` must show success. The `store` job log must say it created the orphan branch ("creating it as an orphan branch") or "Pushed on attempt N" (read it with `gh run view <run-id> --log --repo gitchrisqueen/gitchrisqueen`).
+3. `git ls-remote --heads origin metrics-data` returns a SHA, and `git fetch origin metrics-data && git ls-tree -r --name-only origin/metrics-data` lists `README.md` and one dated file, `github-<UTC date>.json`, in the `metrics` folder under `data`.
+4. Main's SHA is unchanged: `git ls-remote origin refs/heads/main` prints the same SHA as before step 2.
+5. After the first scheduled run (the next Monday at 07:17 UTC), a second dated file exists in `git ls-tree --name-only origin/metrics-data:data/metrics`.
+
+The test dispatch in step 2 leaves one extra dated file for a day that is not a Monday. That is expected and harmless. If you dispatch again on the same day, the file for that day is replaced and git history keeps the earlier one.
+
+#### Health and recovery
+
+The owner of the repository owns this workflow. Nothing watches it: `metrics.yml` opens no issue when a run fails, and a workflow that never starts raises nothing. GitHub's documented rule is that scheduled workflows in a public repository are disabled after 60 days with no repository activity. It is not confirmed whether the workflow's own pushes to `metrics-data` count as activity, so check instead of assuming.
+
+- Check the state: `gh workflow list --all --repo gitchrisqueen/gitchrisqueen` must not show `metrics` as `disabled_inactivity` (the workflows line in the monitoring block above prints the same state).
+- Check freshness: `git fetch origin metrics-data`, then `git ls-tree --name-only origin/metrics-data:data/metrics | tail -1` names the newest file. Its date must be less than 8 days before `date -u +%Y-%m-%d`.
+- If it is disabled: `gh workflow enable metrics.yml --repo gitchrisqueen/gitchrisqueen`, then `gh workflow run metrics.yml --ref main --repo gitchrisqueen/gitchrisqueen`.
+- If weeks are missing: the traffic API keeps only 14 days, so a gap older than 14 days cannot be backfilled. Run the workflow as soon as the problem is fixed.
+- If the branch `metrics-data` was deleted by accident: restore it from any clone or mirror that still has `origin/metrics-data`, with `git push origin <sha>:refs/heads/metrics-data` where `<sha>` is that tip. If nobody restores it, the next run recreates the branch with one file, and the older files are lost.
+- A ruleset on `metrics-data` that blocks deletion and non-fast-forward pushes, and requires no pull request and no status checks, would protect it. That is a repository-settings change for the owner and is not part of this pull request.
+
+#### Rollback of the snapshot design
+
+In this order:
+
+1. Copy the data out first: `mkdir -p <backup dir>`, then `git fetch origin metrics-data && git archive origin/metrics-data | tar -x -C <backup dir>` (the whole branch: `README.md` and the `metrics` folder under `data`).
+2. Stop the workflow. Prefer `gh workflow disable metrics.yml --repo gitchrisqueen/gitchrisqueen` (and cancel a run in progress: `gh run list --workflow metrics.yml --status in_progress --repo gitchrisqueen/gitchrisqueen`, then `gh run cancel <run-id> --repo gitchrisqueen/gitchrisqueen`). Reverting the pull request is the other option, but it restores the old direct push to `main`, which the ruleset on `main` rejects (GH013), so the weekly job would fail again. Revert only if that ruleset has changed to allow the push.
+3. Then delete the branch: `git push origin --delete metrics-data`. The order matters: if you delete the branch while the new workflow is still enabled on `main`, the next run recreates it.
