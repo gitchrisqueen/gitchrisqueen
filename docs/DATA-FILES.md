@@ -4,6 +4,8 @@ The generator reads three JSON files in `data/`. Nothing else decides what the t
 
 Every text value that reaches the README is also checked by `scripts/guard_publish.py` before anything is committed, with the same character rules as the generator. A test (`test_row_grammar_is_identical_in_generator_and_guard`) keeps the two rule sets identical.
 
+The weekly traffic snapshots (the `github-YYYY-MM-DD.json` files in the `metrics` folder under `data`) are not one of these files and are not on `main`. They live on the branch `metrics-data`; see "Weekly traffic snapshot" in `docs/MAINTENANCE.md`. Read one with `git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`.
+
 ## `data/allowlist.json`
 
 The list of repositories the generator may link to. A repository that is not listed here is never linked, whatever the search returns.

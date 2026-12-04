@@ -412,4 +412,12 @@ When site analytics are on, PostHog receives these events: `$pageview`, `work_ev
 
 ### Weekly traffic snapshot
 
-`.github/workflows/metrics.yml` runs `scripts/metrics_snapshot.py` every Monday and on manual dispatch. The script writes one file per run, named `github-YYYY-MM-DD.json` (the run date), into the `metrics` folder under `data`, with views, clones, referrers and popular paths exactly as the GitHub traffic API reports them. The API keeps only 14 days, so the weekly file is the only long-term record. The workflow needs the repository secret `METRICS_PAT`, a token that can read traffic on the listed repositories. It is not set yet, and until it is the job fails at once with a clear message.
+`.github/workflows/metrics.yml` runs `scripts/metrics_snapshot.py` every Monday and on manual dispatch. The script writes one file per run, named `github-YYYY-MM-DD.json` (the run date), into the `metrics` folder under `data`, with views, clones, referrers and popular paths exactly as the GitHub traffic API reports them. The API keeps only 14 days, so the weekly file is the only long-term record. The workflow needs the repository secret `METRICS_PAT`, a token that can read traffic on the listed repositories. Without it the job fails at once with a clear message.
+
+**Where the snapshots live.** They are stored on the branch `metrics-data`, not on `main`. The ruleset on `main` requires a pull request, so the workflow cannot push there, and a weekly pull request for a data file would only add noise. `metrics-data` is not covered by that ruleset. It is an orphan branch that holds only the `metrics` folder under `data` and a short `README.md`, so `main` never has that folder.
+
+- Read one file: `git fetch origin metrics-data`, then `git show origin/metrics-data:data/metrics/github-YYYY-MM-DD.json`.
+- List them: `git ls-tree --name-only origin/metrics-data:data/metrics`.
+- What the job does: it writes the new file in the runner, adds it to `metrics-data` in a separate worktree, commits as `github-actions[bot]`, and pushes with up to five attempts, rebasing between them. It never pushes to `main` and never forces a push. Before each push it checks that the commit touches only the branch `README.md` or one dated snapshot file. If the file is already stored with the same content, it pushes nothing.
+- If the branch does not exist yet, the first run creates it. To start over, delete the branch `metrics-data` on GitHub; the next run recreates it with only that week's file, so delete it only after copying the old files elsewhere.
+- Rollback of this design: revert the pull request that introduced it, and delete the branch `metrics-data`.

@@ -751,5 +751,12 @@ def test_metrics_workflow_pins_and_secret_handling():
         assert "--force" not in block
     first = steps(jobs("metrics")["snapshot"])[0]
     assert "METRICS_PAT" in first["run"] and "exit 1" in first["run"]
-    pushes = [l.strip() for _, b in all_run_blocks("metrics") for l in b.splitlines() if re.search(r"\bgit\s+push\b", l)]
-    assert pushes and all(l.endswith("origin HEAD:refs/heads/main") or "origin HEAD:refs/heads/main;" in l for l in pushes)
+    pushes = [
+        l.strip()
+        for _, b in all_run_blocks("metrics")
+        for l in b.splitlines()
+        if re.search(r"\bgit\b.*\bpush\b", l)
+    ]
+    # Snapshots go to the unprotected data branch, never to main.
+    assert pushes and all("origin HEAD:refs/heads/metrics-data" in l for l in pushes)
+    assert not any("refs/heads/main" in l for l in pushes)
