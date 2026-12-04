@@ -1,0 +1,162 @@
+{
+  "date": "2026-12-04",
+  "repos": {
+    "gitchrisqueen/gitchrisqueen": {
+      "clones": {
+        "clones": [
+          {
+            "count": 5,
+            "timestamp": "2026-11-20T00:00:00Z",
+            "uniques": 2
+          },
+          {
+            "count": 6,
+            "timestamp": "2026-11-21T00:00:00Z",
+            "uniques": 3
+          },
+          {
+            "count": 20,
+            "timestamp": "2026-11-22T00:00:00Z",
+            "uniques": 13
+          },
+          {
+            "count": 22,
+            "timestamp": "2026-11-23T00:00:00Z",
+            "uniques": 15
+          },
+          {
+            "count": 10,
+            "timestamp": "2026-11-24T00:00:00Z",
+            "uniques": 7
+          },
+          {
+            "count": 15,
+            "timestamp": "2026-11-25T00:00:00Z",
+            "uniques": 9
+          },
+          {
+            "count": 14,
+            "timestamp": "2026-11-26T00:00:00Z",
+            "uniques": 8
+          },
+          {
+            "count": 4,
+            "timestamp": "2026-11-27T00:00:00Z",
+            "uniques": 1
+          },
+          {
+            "count": 5,
+            "timestamp": "2026-11-28T00:00:00Z",
+            "uniques": 2
+          },
+          {
+            "count": 15,
+            "timestamp": "2026-11-29T00:00:00Z",
+            "uniques": 8
+          },
+          {
+            "count": 33,
+            "timestamp": "2026-11-30T00:00:00Z",
+            "uniques": 7
+          },
+          {
+            "count": 13,
+            "timestamp": "2026-12-01T00:00:00Z",
+            "uniques": 7
+          },
+          {
+            "count": 14,
+            "timestamp": "2026-12-02T00:00:00Z",
+            "uniques": 8
+          },
+          {
+            "count": 45,
+            "timestamp": "2026-12-03T00:00:00Z",
+            "uniques": 12
+          }
+        ],
+        "count": 221,
+        "uniques": 77
+      },
+      "paths": [],
+      "referrers": [],
+      "views": {
+        "count": 0,
+        "uniques": 0,
+        "views": [
+          {
+            "count": 0,
+            "timestamp": "2026-11-20T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-21T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-22T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-23T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-24T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-25T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-26T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-27T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-28T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-29T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-11-30T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-12-01T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-12-02T00:00:00Z",
+            "uniques": 0
+          },
+          {
+            "count": 0,
+            "timestamp": "2026-12-03T00:00:00Z",
+            "uniques": 0
+          }
+        ]
+      }
+    }
+  },
+  "window_days": 14
+}
