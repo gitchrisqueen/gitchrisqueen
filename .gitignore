@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+
+# Claude Code worktrees (subagent and --worktree checkouts): local only, never tracked.
+.claude/worktrees/
