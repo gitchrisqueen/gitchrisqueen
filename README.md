@@ -6,8 +6,9 @@
 <p align="center">
 <picture>
   <source media="(prefers-reduced-motion: no-preference)" srcset="assets/profile-loop.webp">
-  <img src="assets/profile-loop-still.webp" alt="An AI-generated animation of Christopher: he swaps his charcoal blazer for a black hoodie, pulls up the hood, and becomes a black hooded silhouette in a white circle, then it plays back in reverse." width="240">
+  <img src="assets/profile-loop-still.webp" alt="AI-generated portrait of Christopher in a charcoal blazer. The animated version shows him pulling on a black hoodie and turning into a hooded silhouette icon." width="200">
 </picture>
+<br><sub>AI-generated animation. It stays still if your device is set to reduce motion.</sub>
 </p>
 
 **Applied AI / Forward-Deployed Engineer. I build LLM systems with evals, reliability checks and traceability to catch problems before customers see them.**
