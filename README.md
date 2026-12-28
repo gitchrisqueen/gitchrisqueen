@@ -3,6 +3,14 @@
   <img src="assets/header-static.svg" alt="Christopher Queen, Applied AI / Forward-Deployed Engineer" width="100%">
 </picture>
 
+<p align="center">
+<picture>
+  <source media="(prefers-reduced-motion: no-preference)" srcset="assets/profile-loop.webp">
+  <img src="assets/profile-loop-still.webp" alt="AI-generated portrait of Christopher in a charcoal blazer. The animated version shows him pulling on a black hoodie and turning into a hooded silhouette icon." width="200">
+</picture>
+<br><sub>AI-generated animation. It stays still if your device is set to reduce motion.</sub>
+</p>
+
 **Applied AI / Forward-Deployed Engineer. I build LLM systems with evals, reliability checks and traceability to catch problems before customers see them.**
 
 <a href="https://christopherqueenconsulting.com/resume/?utm_source=github&utm_medium=readme&utm_campaign=resume"><img alt="Résumé" src="https://img.shields.io/badge/-R%C3%A9sum%C3%A9-e9d437?style=for-the-badge&labelColor=e9d437"></a>
